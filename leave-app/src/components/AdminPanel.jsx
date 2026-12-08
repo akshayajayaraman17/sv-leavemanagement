@@ -1244,7 +1244,8 @@ function ExportPanel({ employees, onToast }) {
     if (report !== 'balance') return
     let cancelled = false
     setLoading(true)
-    fetchAllBalances(employees).then(({ data, error }) => {
+    // Current and future (not yet joined) employees — former staff are excluded.
+    fetchAllBalances(employees.filter(e => e.is_active !== false)).then(({ data, error }) => {
       if (cancelled) return
       if (error) onToast(`Failed to load some balances: ${error.message}`, 'error')
       setRows(data)
@@ -1279,6 +1280,9 @@ function ExportPanel({ employees, onToast }) {
     { label: 'Employee Code', get: r => r.employee?.employee_code },
     { label: 'Employee',      get: r => r.employee?.full_name },
     { label: 'Department',    get: r => r.employee?.department },
+    { label: 'Joining Date',  get: r => r.employee?.joining_date, date: true },
+    // Future joiners are active employees who haven't started yet.
+    { label: 'Status',        get: r => r.employee?.joining_date > todayStr() ? 'Joining soon' : 'Current' },
     // Table shows one "remaining / total" cell per leave type; the CSV gets
     // separate Total / Used / Remaining columns (see csvOnly / tableOnly).
     ...leaveTypes.filter(t => !leaveType || t.code === leaveType).flatMap(t => [
@@ -1354,7 +1358,6 @@ function ExportPanel({ employees, onToast }) {
         (!employeeId || r.employee.id === employeeId) &&
         (!dept || r.employee.department === dept) &&
         (!location || r.employee.location === location) &&
-        (!status || (status === 'former' ? r.employee.is_active === false : r.employee.is_active !== false)) &&
         (!q || [r.employee.full_name, r.employee.email, r.employee.employee_code].some(v => v?.toLowerCase().includes(q)))
       )
     }
@@ -1387,7 +1390,7 @@ function ExportPanel({ employees, onToast }) {
 
   const tableColumns = columns.filter(c => !c.csvOnly)
 
-  const statusOptions = report === 'employees' || report === 'balance'
+  const statusOptions = report === 'employees'
     ? [['active', 'Active'], ['former', 'Former']]
     : report === 'leave' || report === 'permissions'
       ? [['pending', 'Pending'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['cancelled', 'Cancelled']]
@@ -1431,7 +1434,7 @@ function ExportPanel({ employees, onToast }) {
           <ReportFilter label="Employee">
             <select value={employeeId} onChange={e => setEmpId(e.target.value)} style={sel}>
               <option value="">All employees</option>
-              {sortedEmployees.map(e => (
+              {sortedEmployees.filter(e => report !== 'balance' || e.is_active !== false).map(e => (
                 <option key={e.id} value={e.id}>{e.full_name}{e.employee_code ? ` (${e.employee_code})` : ''}</option>
               ))}
             </select>
@@ -1448,12 +1451,14 @@ function ExportPanel({ employees, onToast }) {
               {REGIONS.map(r => <option key={r}>{r}</option>)}
             </select>
           </ReportFilter>
-          <ReportFilter label="Status">
-            <select value={status} onChange={e => setStatus(e.target.value)} style={sel}>
-              <option value="">Any status</option>
-              {statusOptions.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-          </ReportFilter>
+          {report !== 'balance' && (
+            <ReportFilter label="Status">
+              <select value={status} onChange={e => setStatus(e.target.value)} style={sel}>
+                <option value="">Any status</option>
+                {statusOptions.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </ReportFilter>
+          )}
           {report === 'employees' && (
             <ReportFilter label="Role">
               <select value={role} onChange={e => setRole(e.target.value)} style={sel}>
