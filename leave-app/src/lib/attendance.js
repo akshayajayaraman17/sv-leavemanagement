@@ -1,4 +1,4 @@
-import { checkIn, checkOut, fetchPunches, addPunch } from './api'
+import { checkIn, checkOut, fetchPunches, addPunch, fetchApprovedPermissionsForDate } from './api'
 import { todayStr } from './dates'
 
 // Browser geolocation → { lat, lng }, rejecting with a human-readable message.
@@ -23,15 +23,27 @@ export async function reverseGeocode(lat, lng) {
   } catch { return `${lat.toFixed(4)}, ${lng.toFixed(4)}` }
 }
 
-export function calcHoursFromPunches(punches) {
-  let total = 0
-  for (let i = 0; i < punches.length; i++) {
-    if (punches[i].punch_type === 'check_in') {
-      const out = punches.find((p, j) => j > i && p.punch_type === 'check_out')
-      if (out) total += (new Date(out.punch_time) - new Date(punches[i].punch_time)) / 3600000
-    }
+// Approved permissions for a day → [startMs, endMs] windows (local time).
+export function permissionWindows(permissions = []) {
+  return permissions
+    .filter(p => p.status === 'approved' && p.from_time && p.to_time)
+    .map(p => [new Date(`${p.request_date}T${p.from_time}`).getTime(), new Date(`${p.request_date}T${p.to_time}`).getTime()])
+}
+
+// Hours worked = check_in → immediately-following check_out sessions, minus
+// any overlap with approved permission time (permission never counts as work).
+// Mirrors attendance_worked_hours() in migration-permission-attendance.sql.
+export function calcHoursFromPunches(punches, permissions = []) {
+  const sorted = [...punches].sort((a, b) => new Date(a.punch_time) - new Date(b.punch_time))
+  const windows = permissionWindows(permissions)
+  let ms = 0
+  for (let i = 0; i < sorted.length - 1; i++) {
+    if (sorted[i].punch_type !== 'check_in' || sorted[i + 1].punch_type !== 'check_out') continue
+    const s = new Date(sorted[i].punch_time).getTime(), e = new Date(sorted[i + 1].punch_time).getTime()
+    ms += e - s
+    for (const [ps, pe] of windows) ms -= Math.max(0, Math.min(e, pe) - Math.max(s, ps))
   }
-  return Math.round(total * 100) / 100
+  return Math.round(Math.max(0, ms) / 36000) / 100
 }
 
 // GPS check-in: locate → upsert today's attendance row → log the punch.
@@ -57,8 +69,10 @@ export async function punchOut(employee, record) {
   const address = await reverseGeocode(lat, lng)
   const now = new Date().toISOString()
   await addPunch({ attendance_id: record.id, employee_id: employee.id, punch_type: 'check_out', punch_time: now, lat, lng, address })
-  const { data: allPunches } = await fetchPunches(record.id)
-  const totalHours = calcHoursFromPunches(allPunches || [])
+  const [{ data: allPunches }, { data: perms }] = await Promise.all([
+    fetchPunches(record.id), fetchApprovedPermissionsForDate(employee.id, record.date),
+  ])
+  const totalHours = calcHoursFromPunches(allPunches || [], perms || [])
   const { data, error } = await checkOut(record.id, {
     check_out_time: now, check_out_lat: lat, check_out_lng: lng, check_out_address: address, total_hours: totalHours,
   })

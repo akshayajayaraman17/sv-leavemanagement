@@ -367,6 +367,26 @@ export const cancelPermission = async (id) => {
   return { data, error }
 }
 
+// Approved permissions on one day — their time is excluded from attendance hours.
+export const fetchApprovedPermissionsForDate = async (employeeId, date) => {
+  const { data, error } = await supabase
+    .from('permission_requests')
+    .select('id, request_date, from_time, to_time, status')
+    .eq('employee_id', employeeId)
+    .eq('request_date', date)
+    .eq('status', 'approved')
+    .order('from_time')
+  return { data, error }
+}
+
+// Server-side: checks the caller out if an approved permission of theirs has
+// started while they're still checked in (also run every minute by pg_cron).
+// Errors are swallowed — it's a backstop and must never block loading attendance.
+export const runPermissionAutoCheckout = async () => {
+  const { error } = await supabase.rpc('apply_permission_auto_checkouts')
+  if (error) console.warn('permission auto check-out:', error.message)
+}
+
 // Admin report: every permission request, optionally narrowed by request date / employee.
 export const fetchAllPermissionRequests = async ({ from, to, employeeId } = {}) => {
   let query = supabase

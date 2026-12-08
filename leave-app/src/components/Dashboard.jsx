@@ -3,7 +3,7 @@ import {
   fetchLeaveBalance, fetchMyLeaves, fetchMyCompRequests, fetchHolidays, fetchBirthdays,
   fetchTodayAttendance, fetchEmployees, fetchAllAttendance, fetchTeamCalendar,
   fetchPendingForApprover, fetchPendingCompForApprover, fetchPendingTimesheets,
-  fetchPendingRegularizations, decideLeave,
+  fetchPendingRegularizations, decideLeave, runPermissionAutoCheckout,
 } from '../lib/api'
 import { Avatar, C, Panel, Segmented, Spinner, card, formatDate } from './UI'
 import { useToday } from '../lib/dates'
@@ -39,7 +39,7 @@ export default function Dashboard({ employee, onToast, onNavigate, canApprove = 
       fetchMyCompRequests(employee.id),
       fetchHolidays(),
       fetchBirthdays(),
-      fetchTodayAttendance(employee.id),
+      runPermissionAutoCheckout().then(() => fetchTodayAttendance(employee.id)),
       isApprover ? fetchPendingForApprover(employee.id)     : Promise.resolve({ data: [] }),
       isApprover ? fetchPendingCompForApprover(employee.id) : Promise.resolve({ data: [] }),
       isApprover ? fetchPendingTimesheets(employee.id)      : Promise.resolve({ data: [] }),
@@ -132,7 +132,9 @@ export default function Dashboard({ employee, onToast, onNavigate, canApprove = 
   const done = attendance?.check_in_time && attendance?.check_out_time
   const hours = (attendance?.total_hours || 0).toFixed(1)
   const bannerLabel = checkedIn ? 'Check out' : done ? 'Check in again' : 'Check in'
-  const bannerSub = attendance?.check_in_time
+  const bannerSub = done && attendance?.check_out_address === 'Auto check-out (permission)'
+    ? `Checked out for permission at ${fmtTime(attendance.check_out_time)} — check in when you're back`
+    : attendance?.check_in_time
     ? `Since ${fmtTime(attendance.check_in_time)}${(attendance.total_hours || 0) >= 8 ? ' · minimum 8h met' : ''}`
     : "You haven't checked in yet today"
 

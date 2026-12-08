@@ -5,10 +5,11 @@ import {
   createRegularization, fetchMyRegularizations,
   updateAttendanceStatus, getApproverForEmployee,
   fetchMyLeaves, fetchHolidays,
+  fetchApprovedPermissionsForDate, runPermissionAutoCheckout,
 } from '../lib/api'
 import { Badge, Btn, C, Field, Mono, Panel, SecTitle, Spinner, card, formatDate, inputStyle } from './UI'
 import { toDateStr, todayStr as todayStrFn } from '../lib/dates'
-import { getLocation, reverseGeocode, calcHoursFromPunches } from '../lib/attendance'
+import { getLocation, reverseGeocode, calcHoursFromPunches, permissionWindows } from '../lib/attendance'
 
 const MIN_HOURS = 8
 
@@ -31,6 +32,7 @@ function recentWeekdays(n) {
   }
   return days
 }
+const fmtClock = hhmm => new Date(`2000-01-01T${hhmm}`).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })
 const formatTime = ts => ts ? new Date(ts).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : '—'
 const DAY_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']
 
@@ -41,6 +43,7 @@ export default function Attendance({ employee, onToast, onNavigate }) {
   const [regs, setRegs]       = useState([])
   const [leaves, setLeaves]   = useState([])
   const [holidays, setHolidays] = useState([])
+  const [permissions, setPermissions] = useState([])   // today's approved permissions
   const [loading, setLoading] = useState(true)
   const [locating, setLocating] = useState(false)
   const [locErr, setLocErr]   = useState('')
@@ -57,21 +60,35 @@ export default function Attendance({ employee, onToast, onNavigate }) {
 
   const load = async () => {
     setLoading(true)
+    // Let the server close a session that ran into an approved permission
+    // before we read today's punches.
+    await runPermissionAutoCheckout()
     const [
       { data: rec, error: recErr }, { data: hist, error: histErr }, { data: regData, error: regErr },
       { data: leaveData, error: leaveErr }, { data: holidayData, error: holErr },
+      { data: permData },
     ] = await Promise.all([
       fetchTodayAttendance(employee.id), fetchAttendanceHistory(employee.id, 30), fetchMyRegularizations(employee.id),
-      fetchMyLeaves(employee.id), fetchHolidays(),
+      fetchMyLeaves(employee.id), fetchHolidays(), fetchApprovedPermissionsForDate(employee.id, todayStr),
     ])
     const err = recErr || histErr || regErr || leaveErr || holErr
     if (err) onToast?.(err.message || 'Failed to load attendance data', 'error')
     setRecord(rec || null); setHistory(hist || []); setRegs(regData || [])
-    setLeaves(leaveData || []); setHolidays(holidayData || [])
+    setLeaves(leaveData || []); setHolidays(holidayData || []); setPermissions(permData || [])
     if (rec?.id) { const { data: p } = await fetchPunches(rec.id); setPunches(p || []) } else setPunches([])
     setLoading(false)
   }
   useEffect(() => { load() }, [employee.id])
+
+  // While the page is open, reload right after each upcoming permission
+  // starts so the auto check-out shows up without a manual refresh.
+  useEffect(() => {
+    const now = Date.now()
+    const timers = permissionWindows(permissions)
+      .filter(([start]) => start > now)
+      .map(([start]) => setTimeout(load, start - now + 5000))
+    return () => timers.forEach(clearTimeout)
+  }, [permissions])
 
   const lastPunch = punches.length > 0 ? punches[punches.length - 1] : null
   const isCurrentlyIn = lastPunch?.punch_type === 'check_in'
@@ -95,7 +112,7 @@ export default function Attendance({ employee, onToast, onNavigate }) {
     const now = new Date()
     await addPunch({ attendance_id: record.id, employee_id: employee.id, punch_type: 'check_out', punch_time: now.toISOString(), lat, lng, address })
     const { data: allPunches } = await fetchPunches(record.id)
-    const totalHours = calcHoursFromPunches(allPunches || [])
+    const totalHours = calcHoursFromPunches(allPunches || [], permissions)
     const { data, error } = await checkOut(record.id, {
       check_out_time: now.toISOString(), check_out_lat: lat, check_out_lng: lng, check_out_address: address, total_hours: totalHours,
     })
@@ -182,6 +199,12 @@ export default function Attendance({ employee, onToast, onNavigate }) {
   })
   const hasRegRequest = (id) => regs.some(r => r.attendance_id === id)
   const hours = record?.total_hours || 0
+  const nowMs = Date.now()
+  const permRows = permissions.map(p => {
+    const [start, end] = permissionWindows([p])[0]
+    return { ...p, start, end, active: nowMs >= start && nowMs < end, upcoming: nowMs < start }
+  })
+  const activePerm = permRows.find(p => p.active)
   const ringPct = Math.min(100, (hours / MIN_HOURS) * 100)
 
   return (
@@ -253,6 +276,21 @@ export default function Attendance({ employee, onToast, onNavigate }) {
         </div>
       )}
 
+      {permRows.filter(p => p.active || p.upcoming).map(p => (
+        <div key={p.id} style={{ ...card, border: '1px solid #cfe0f1', background: '#eaf2fb' }}>
+          <div style={{ fontSize: 13, fontWeight: 600, color: '#2a5c8a', marginBottom: 4 }}>
+            {p.active ? 'On permission' : 'Permission today'} — {fmtClock(p.from_time)} to {fmtClock(p.to_time)}
+          </div>
+          <div style={{ fontSize: 12, color: '#2a5c8a', lineHeight: 1.55 }}>
+            {p.active
+              ? (isCurrentlyIn
+                  ? 'Permission time is not counted as working hours.'
+                  : "You've been checked out for this permission. Check in manually when you're back — permission time is not counted as working hours.")
+              : `You'll be checked out automatically at ${fmtClock(p.from_time)}. Check in manually when you're back — permission time is not counted as working hours.`}
+          </div>
+        </div>
+      ))}
+
       <div className="split-2" style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 16, alignItems: 'start' }}>
         {/* Today */}
         <div style={{ ...card, padding: 26 }}>
@@ -285,7 +323,7 @@ export default function Attendance({ employee, onToast, onNavigate }) {
                 <Btn full style={{ marginTop: 22, height: 44, background: '#b0761d' }} disabled={locating} onClick={handleCheckOut}>{locating ? 'Getting location…' : 'Check out'}</Btn>
               )}
               {hasAnyPunch && !isCurrentlyIn && (
-                <Btn full style={{ marginTop: 22, height: 44 }} disabled={locating} onClick={handleCheckIn}>{locating ? 'Getting location…' : 'Check in again'}</Btn>
+                <Btn full style={{ marginTop: 22, height: 44 }} disabled={locating} onClick={handleCheckIn}>{locating ? 'Getting location…' : activePerm ? "I'm back — check in" : 'Check in again'}</Btn>
               )}
             </div>
           </div>
