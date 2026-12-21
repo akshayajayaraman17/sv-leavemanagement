@@ -2,14 +2,14 @@ import { useEffect, useState } from 'react'
 import {
   fetchEmployees, fetchLeaveBalance, fetchMyLeaves,
   fetchTimesheetHistory, fetchTimesheetEntries,
-  fetchAttendanceHistory, fetchPunches, getMedicalCertificateUrl,
+  fetchAttendanceHistory, fetchPunches, getMedicalCertificateUrl, cancelLeave,
 } from '../lib/api'
-import { Avatar, Badge, Btn, C, Empty, KV, Mono, Panel, ProgressBar, SecTitle, Spinner, Tabs, card, formatDate, inputStyle } from './UI'
+import { Avatar, Badge, Btn, C, Confirm, Empty, KV, Mono, Panel, ProgressBar, SecTitle, Spinner, Tabs, card, formatDate, inputStyle } from './UI'
 
 const ROLES = { admin: 'Admin', manager: 'Manager', employee: 'Employee' }
 const fmtTime = ts => ts ? new Date(ts).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : '—'
 
-function EmployeeDetail({ emp, allEmployees, onBack, onToast }) {
+function EmployeeDetail({ emp, viewer, allEmployees, onBack, onToast }) {
   const [tab, setTab] = useState('profile')
   const [balances, setBalances] = useState([])
   const [leaves, setLeaves] = useState([])
@@ -20,6 +20,8 @@ function EmployeeDetail({ emp, allEmployees, onBack, onToast }) {
   const [tsEntries, setTsEntries] = useState({})
   const [expandedDay, setExpandedDay] = useState(null)
   const [punchesByDay, setPunchesByDay] = useState({})
+  const [confirmCancel, setConfirmCancel] = useState(null)
+  const [cancelling, setCancelling] = useState(false)
 
   useEffect(() => {
     setLoading(true)
@@ -46,6 +48,19 @@ function EmployeeDetail({ emp, allEmployees, onBack, onToast }) {
     }
     setExpandedDay(attendanceId)
   }
+  // Approvers can cancel an approved leave routed to them; admins any.
+  // RLS (leave_requests update: approver_id = auth.uid() or is_admin())
+  // enforces the same rule server-side.
+  const canCancel = l => l.status === 'approved' && (viewer.role === 'admin' || l.approver_id === viewer.id)
+  const doCancel = async () => {
+    setCancelling(true)
+    const { error } = await cancelLeave(confirmCancel.id)
+    setCancelling(false); setConfirmCancel(null)
+    if (error) { onToast?.(error.message || 'Failed to cancel leave', 'error'); return }
+    onToast?.('Leave cancelled — balance restored')
+    fetchMyLeaves(emp.id).then(r => setLeaves(r.data || []))
+    fetchLeaveBalance(emp.id).then(r => setBalances(r.data || []))
+  }
   const manager = allEmployees.find(e => e.id === emp.manager_id)
   const viewCertificate = async (value) => {
     const { url, error } = await getMedicalCertificateUrl(value)
@@ -55,6 +70,13 @@ function EmployeeDetail({ emp, allEmployees, onBack, onToast }) {
 
   return (
     <div>
+      {confirmCancel && (
+        <Confirm
+          msg={`Cancel ${emp.full_name}'s approved ${confirmCancel.leave_type} leave for ${formatDate(confirmCancel.from_date)} – ${formatDate(confirmCancel.to_date)}? The ${confirmCancel.days} day${confirmCancel.days !== 1 ? 's' : ''} will be returned to their balance.`}
+          yesLabel={cancelling ? 'Cancelling…' : 'Cancel leave'}
+          onYes={cancelling ? undefined : doCancel} onNo={() => setConfirmCancel(null)}
+        />
+      )}
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 18 }}>
         <Btn variant="ghost" sm onClick={onBack}>‹ Back</Btn>
         <Avatar initials={emp.avatar_initials} size={40} />
@@ -114,6 +136,7 @@ function EmployeeDetail({ emp, allEmployees, onBack, onToast }) {
             {l.medical_certificate_url && <button onClick={() => viewCertificate(l.medical_certificate_url)} style={{ fontSize: 11.5, color: C.blue, marginTop: 5, background: 'none', border: 'none', padding: 0, cursor: 'pointer', textDecoration: 'underline' }}>Medical certificate</button>}
             {l.reject_reason && <div style={{ fontSize: 11.5, color: C.red, marginTop: 5, background: C.redBg, border: `1px solid ${C.redLine}`, padding: '4px 8px', borderRadius: 6 }}>Rejected: {l.reject_reason}</div>}
             <div style={{ fontSize: 10.5, color: C.faint, marginTop: 5 }}>Applied {formatDate(l.applied_on)}</div>
+            {canCancel(l) && <div style={{ marginTop: 8 }}><Btn variant="ghost" sm onClick={() => setConfirmCancel(l)}>Cancel leave</Btn></div>}
           </div>
         )))}
 
@@ -203,7 +226,7 @@ export default function Team({ viewer, onToast }) {
   }, [viewer.id])
 
   if (loading) return <Spinner />
-  if (selected) return <EmployeeDetail emp={selected} allEmployees={employees} onBack={() => setSelected(null)} onToast={onToast} />
+  if (selected) return <EmployeeDetail emp={selected} viewer={viewer} allEmployees={employees} onBack={() => setSelected(null)} onToast={onToast} />
 
   const filtered = employees.filter(e =>
     (e.full_name + (e.department || '') + (e.designation || '') + (e.employee_code || '')).toLowerCase().includes(q.toLowerCase()))

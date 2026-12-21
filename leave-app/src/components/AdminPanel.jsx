@@ -7,6 +7,7 @@ import {
   fetchAllLeaveRequests, fetchAllAttendance, fetchAllTimesheetEntries,
   fetchAllPermissionRequests, fetchCompensationInputs,
   fetchMyLeaves, fetchTimesheetHistory, fetchTimesheetEntries, fetchAttendanceHistory, fetchPunches, getMedicalCertificateUrl,
+  cancelLeave,
 } from '../lib/api'
 import { workingDays } from '../lib/leaveDays'
 import { formatDuration, compensationRange, compensationById, COMPENSATION_LABEL } from '../lib/permission'
@@ -63,6 +64,8 @@ function EmployeeForm({ initial, employees, onSave, onBack, onToast, onReset, on
   const [saving, setSaving]             = useState(false)
   const [activeTab, setActiveTab]       = useState('details')
   const [adminConfirmOpen, setAdminConfirmOpen] = useState(false)
+  const [confirmCancelLeave, setConfirmCancelLeave] = useState(null)
+  const [cancellingLeave, setCancellingLeave]       = useState(false)
 
   // Activity tab — leave/timesheet/attendance history, folded in from
   // what used to be Team's per-employee detail view so admins have one
@@ -297,6 +300,18 @@ function EmployeeForm({ initial, employees, onSave, onBack, onToast, onReset, on
     if (!compForm.workedHours || parseFloat(compForm.workedHours) <= 0) e.workedHours = 'Required'
     if (!compForm.reason.trim()) e.reason = 'Required'
     return e
+  }
+
+  // Admin cancels an already-approved leave (any date). Balance is derived
+  // from approved requests, so it's restored automatically.
+  const doCancelLeave = async () => {
+    setCancellingLeave(true)
+    const { error } = await cancelLeave(confirmCancelLeave.id)
+    setCancellingLeave(false); setConfirmCancelLeave(null)
+    if (error) { onToast?.(error.message || 'Failed to cancel leave', 'error'); return }
+    onToast?.('Leave cancelled — balance restored')
+    fetchLeaveBalance(initial.id).then(({ data }) => setEmpBalance(data || []))
+    fetchMyLeaves(initial.id).then(({ data }) => setActivityLeaves(data || []))
   }
 
   const saveCompOff = async () => {
@@ -719,6 +734,9 @@ function EmployeeForm({ initial, employees, onSave, onBack, onToast, onReset, on
                   </div>
                 )}
                 <div style={{ fontSize: 10.5, color: C.faint, marginTop: 5 }}>Applied {formatDate(l.applied_on)}</div>
+                {l.status === 'approved' && (
+                  <div style={{ marginTop: 8 }}><Btn variant="ghost" sm onClick={() => setConfirmCancelLeave(l)}>Cancel leave</Btn></div>
+                )}
               </div>
             ))
           }
@@ -830,6 +848,14 @@ function EmployeeForm({ initial, employees, onSave, onBack, onToast, onReset, on
           yesLabel="Grant admin access"
           onYes={() => { setAdminConfirmOpen(false); save() }}
           onNo={() => setAdminConfirmOpen(false)}
+        />
+      )}
+      {confirmCancelLeave && (
+        <Confirm
+          msg={`Cancel ${form.full_name || 'this employee'}'s approved ${confirmCancelLeave.leave_type} leave for ${formatDate(confirmCancelLeave.from_date)} – ${formatDate(confirmCancelLeave.to_date)}? The ${confirmCancelLeave.days} day${confirmCancelLeave.days !== 1 ? 's' : ''} will be returned to their balance.`}
+          yesLabel={cancellingLeave ? 'Cancelling…' : 'Cancel leave'}
+          onYes={cancellingLeave ? undefined : doCancelLeave}
+          onNo={() => setConfirmCancelLeave(null)}
         />
       )}
     </div>
