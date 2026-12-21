@@ -228,6 +228,23 @@ export const fetchAllLeaveRequests = async ({ from, to, employeeId } = {}) => {
   return { data, error }
 }
 
+// Leave Tracker: other employees' leave requests for a year. Admins see
+// everyone; anyone else sees only requests routed to them as approver
+// (matches the leave_requests_read RLS policy). The viewer's own requests
+// are excluded — those live in My Leaves.
+export const fetchLeaveTracker = async ({ viewer, year }) => {
+  let query = supabase
+    .from('leave_requests')
+    .select('*, employee:employee_id(full_name, employee_code, avatar_initials, department)')
+    .neq('employee_id', viewer.id)
+    .gte('to_date', `${year}-01-01`)
+    .lte('from_date', `${year}-12-31`)
+    .order('from_date', { ascending: false })
+  if (viewer.role !== 'admin') query = query.eq('approver_id', viewer.id)
+  const { data, error } = await query
+  return { data, error }
+}
+
 export const fetchPendingForApprover = async (approverId) => {
   const { data, error } = await supabase
     .from('leave_requests')

@@ -55,6 +55,7 @@ const Profile       = lazyTab(() => import('./components/Profile'))
 const Team          = lazyTab(() => import('./components/Team'))
 const Notifications = lazyTab(() => import('./components/Notifications'))
 const Calendar      = lazyTab(() => import('./components/Calendar'))
+const LeaveTracker  = lazyTab(() => import('./components/LeaveTracker'))
 
 // icon = 14px-wide monochrome glyph, matching the mockup's muted nav marks.
 // group 'main' = the mockup's primary nav (shown first); group 'more' = app-only
@@ -66,6 +67,7 @@ const NAV_ALL = [
   { id: 'apply',         label: 'Apply',         icon: '＋', roles: ['employee', 'manager', 'admin'], group: 'main' },
   { id: 'approvals',     label: 'Approvals',     icon: '✓', roles: ['manager', 'admin'],             group: 'main' },
   { id: 'profile',       label: 'My Profile',    icon: '○', roles: ['employee', 'manager', 'admin'], group: 'main' },
+  { id: 'tracker',       label: 'Leave Tracker', icon: '☰', roles: ['manager', 'admin'],             group: 'main' },
   { id: 'admin',         label: 'Employees',     icon: '▦', roles: ['admin'],                        group: 'main' },
   { id: 'notifications', label: 'Notifications', icon: '◔', roles: ['employee', 'manager', 'admin'], group: 'more' },
   { id: 'history',       label: 'My Leaves',     icon: '≡', roles: ['employee', 'manager', 'admin'], group: 'more' },
@@ -77,7 +79,7 @@ const NAV_ALL = [
 const TITLES = {
   notifications: 'Notifications', attendance: 'Attendance', timesheet: 'Timesheet',
   apply: 'Apply', history: 'My Leaves', calendar: 'Team Calendar',
-  approvals: 'Approvals', team: 'Team', admin: 'Employees', jira: 'Jira', profile: 'My Profile',
+  approvals: 'Approvals', tracker: 'Leave Tracker', team: 'Team', admin: 'Employees', jira: 'Jira', profile: 'My Profile',
 }
 
 const MOBILE_PRIMARY = {
@@ -149,7 +151,7 @@ export default function App() {
   const role = employee.role || 'employee'
   // An approver who isn't a manager/admin (e.g. a team lead set as someone's
   // manager_id) still needs the Approvals tab — requests get routed to them.
-  const nav = NAV_ALL.filter(n => n.roles.includes(role) || (n.id === 'approvals' && isApprover))
+  const nav = NAV_ALL.filter(n => n.roles.includes(role) || ((n.id === 'approvals' || n.id === 'tracker') && isApprover))
   const mainNav = nav.filter(n => n.group === 'main')
   const moreNav = nav.filter(n => n.group === 'more')
   const primaryIds = MOBILE_PRIMARY[role] || MOBILE_PRIMARY.employee
@@ -259,6 +261,7 @@ export default function App() {
                 {tab === 'history'       && <MyLeaves      employee={employee} onToast={showToast} />}
                 {tab === 'calendar'      && <Calendar      onToast={showToast} />}
                 {tab === 'approvals'     && <Approvals     employee={employee} onToast={showToast} onPendingChange={setPendingCount} />}
+                {tab === 'tracker'       && <LeaveTracker  viewer={employee} onToast={showToast} />}
                 {tab === 'admin'         && <AdminPanel    onToast={showToast} />}
                 {tab === 'team'          && <Team          viewer={employee} onToast={showToast} />}
                 {tab === 'jira'          && <JiraSettings  employee={employee} onToast={showToast} />}
