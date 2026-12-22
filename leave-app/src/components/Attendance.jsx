@@ -185,12 +185,16 @@ export default function Attendance({ employee, onToast, onNavigate }) {
 
   if (loading) return <Spinner />
 
-  const incompleteDays = history.filter(h => h.date < todayStr && h.check_in_time && !h.check_out_time && h.status !== 'incomplete')
-
+  const leaveDates = leaves.filter(l => l.status === 'pending' || l.status === 'approved')
+  // A full-day leave (approved or pending) already accounts for the day, so a
+  // stray check-in with no check-out there isn't something to regularize.
+  // Half-day leave still needs the check-out — the other half was worked.
+  const onFullDayLeave = d => leaveDates.some(l => d >= l.from_date && d <= l.to_date && Number(l.days) >= 1)
+  const incompleteDays = history.filter(h =>
+    h.date < todayStr && h.check_in_time && !h.check_out_time && h.status !== 'incomplete' && !onFullDayLeave(h.date))
+  const holidayDates = new Set(holidays.map(h => h.holiday_date))
   // Weekdays with no attendance record and no leave request covering them —
   // the employee never checked in and never applied for leave that day.
-  const leaveDates = leaves.filter(l => l.status === 'pending' || l.status === 'approved')
-  const holidayDates = new Set(holidays.map(h => h.holiday_date))
   const missingDays = recentWeekdays(14).filter(d => {
     if (holidayDates.has(d)) return false
     if (history.some(h => h.date === d)) return false
