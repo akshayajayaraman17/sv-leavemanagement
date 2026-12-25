@@ -205,6 +205,31 @@ export const fetchLeaveBalance = async (employeeId) => {
   return { data, error }
 }
 
+// ─── Leave Carry Forward ──────────────────────────────────────────────────────
+// Employees the caller approves (everyone, for admins) who still have
+// carry-forwardable leave this year. See migration-leave-carry-forward.sql.
+export const fetchCarryForwardCandidates = async () => {
+  const { data, error } = await supabase.rpc('get_carry_forward_candidates')
+  return { data, error }
+}
+
+// Carry `days` of this year's leave into next year; 0 revokes it.
+export const setCarryForward = async ({ employeeId, typeCode, days, note = null }) => {
+  const { data, error } = await supabase.rpc('set_leave_carry_forward', {
+    p_employee_id: employeeId, p_type_code: typeCode, p_days: days, p_note: note,
+  })
+  return { data, error }
+}
+
+export const fetchMyCarryForwards = async (employeeId) => {
+  const { data, error } = await supabase
+    .from('leave_carry_forwards')
+    .select('*, type:type_code(label)')
+    .eq('employee_id', employeeId)
+    .order('updated_at', { ascending: false })
+  return { data, error }
+}
+
 // ─── Leave Requests ───────────────────────────────────────────────────────────
 export const fetchMyLeaves = async (employeeId) => {
   const { data, error } = await supabase

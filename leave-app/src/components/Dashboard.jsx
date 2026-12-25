@@ -190,6 +190,13 @@ export default function Dashboard({ employee, onToast, onNavigate, canApprove = 
                 <div style={{ fontFamily: C.serif, fontSize: 34, lineHeight: 1, marginTop: 10 }}>
                   {b.remaining}<span style={{ fontSize: 14, color: C.faint, fontFamily: C.sans }}> of {b.total}</span>
                 </div>
+                {(Number(b.carried_in) > 0 || Number(b.carried_out) > 0) && (
+                  <div style={{ fontSize: 11, color: C.sub, marginTop: 6 }}>
+                    {Number(b.carried_in) > 0 && <>Includes {b.carried_in} carried from last year</>}
+                    {Number(b.carried_in) > 0 && Number(b.carried_out) > 0 && ' · '}
+                    {Number(b.carried_out) > 0 && <>{b.carried_out} carried to next year</>}
+                  </div>
+                )}
                 <div style={{ height: 4, borderRadius: 2, background: '#eaeff6', marginTop: 14, overflow: 'hidden' }}>
                   <div style={{ height: 4, width: `${Math.max(0, Math.min(100, pct))}%`, background: TONE[b.type_code] || '#3a76ad' }} />
                 </div>

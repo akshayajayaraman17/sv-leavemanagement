@@ -7,8 +7,9 @@ import {
   fetchMyRegularizations, fetchTimesheetHistory, fetchMyPermissions,
   fetchPendingForApprover, fetchPendingCompForApprover,
   fetchPendingTimesheets, fetchPendingRegularizations, fetchPendingPermissionsForApprover,
-  isApproverForAnyone,
+  isApproverForAnyone, fetchCarryForwardCandidates, fetchMyCarryForwards,
 } from './api'
+import { needsCarryDecision } from './carryForward'
 import { formatDuration } from './permission'
 import { C, formatDate } from '../components/UI'
 
@@ -22,9 +23,14 @@ export function markNotifSeenNow() {
   localStorage.setItem(NOTIF_SEEN_KEY, String(Date.now()))
 }
 
+// Approvers are reminded about carry forward in the last two months of the
+// year; after 31 Dec the year's unused leave can no longer be carried.
+const isCarryForwardSeason = () => new Date().getMonth() >= 10
+
 export async function fetchNotificationFeed(employee) {
   const isApprover = employee.role === 'admin' || employee.role === 'manager'
     || (await isApproverForAnyone(employee.id)).data === true
+  const remindCarry = isApprover && isCarryForwardSeason()
   const calls = [
     fetchMyLeaves(employee.id),
     fetchMyCompRequests(employee.id),
@@ -37,14 +43,19 @@ export async function fetchNotificationFeed(employee) {
     isApprover ? fetchPendingTimesheets(employee.id)         : Promise.resolve({ data: [] }),
     isApprover ? fetchPendingRegularizations(employee.id)    : Promise.resolve({ data: [] }),
     isApprover ? fetchPendingPermissionsForApprover(employee.id) : Promise.resolve({ data: [] }),
+    fetchMyCarryForwards(employee.id),
+    remindCarry ? fetchCarryForwardCandidates() : Promise.resolve({ data: [] }),
   ]
 
   const results = await Promise.all(calls)
   const [
     leaves, comps, adjustments, regs, timesheets, permissions,
     pendingLeaves, pendingComps, pendingTs, pendingRegs, pendingPermissions,
+    myCarry, carryCandidates,
   ] = results
-  const error = results.find(r => r?.error)?.error
+  // Carry-forward calls (last two) don't block the feed if they fail, e.g.
+  // before migration-leave-carry-forward.sql has been run.
+  const error = results.slice(0, -2).find(r => r?.error)?.error
 
   const feed = []
 
@@ -113,6 +124,18 @@ export async function fetchNotificationFeed(employee) {
     })
   }
 
+  for (const cf of (myCarry.data || [])) {
+    feed.push({
+      id: `carry-${cf.id}`,
+      date: cf.updated_at || cf.created_at,
+      color: C.green,
+      bg: C.greenBg,
+      icon: '↪',
+      title: `${cf.days} day${Number(cf.days) !== 1 ? 's' : ''} of ${cf.type?.label || cf.type_code} carried forward to ${cf.to_year}`,
+      subtitle: `Unused ${cf.from_year} leave, added to your ${cf.to_year} balance${cf.note ? ` · ${cf.note}` : ''}`,
+    })
+  }
+
   for (const t of (timesheets.data || [])) {
     if (t.status !== 'approved' && t.status !== 'rejected') continue
     feed.push({
@@ -134,6 +157,20 @@ export async function fetchNotificationFeed(employee) {
       [pendingRegs.data   || [], 'regularization request'],
       [pendingPermissions.data || [], 'permission request'],
     ]
+    const carryWaiting = (carryCandidates.data || []).filter(needsCarryDecision)
+    if (carryWaiting.length > 0) {
+      const people = [...new Set(carryWaiting.map(r => r.full_name))]
+      const year = new Date().getFullYear()
+      feed.push({
+        id: 'pending-carry-forward',
+        pinned: true,
+        color: C.amber,
+        bg: C.amberBg,
+        icon: '↪',
+        title: `${people.length} ${people.length === 1 ? 'person has' : 'people have'} unused ${year} leave you can carry forward`,
+        subtitle: `${people.slice(0, 3).join(', ')}${people.length > 3 ? ` and ${people.length - 3} more` : ''} · Approvals → Carry forward, before 31 Dec`,
+      })
+    }
     for (const [list, label] of pendingGroups) {
       if (list.length === 0) continue
       feed.push({

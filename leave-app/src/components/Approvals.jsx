@@ -6,7 +6,10 @@ import {
   fetchPendingRegularizations, decideRegularization,
   fetchPendingPermissionsForApprover, decidePermission,
   finalizeSelfReportedAttendance, getMedicalCertificateUrl,
+  fetchCarryForwardCandidates,
 } from '../lib/api'
+import CarryForward from './CarryForward'
+import { needsCarryDecision } from '../lib/carryForward'
 import { formatDuration } from '../lib/permission'
 import { Avatar, Btn, C, Empty, Mono, Spinner, Tabs, card, formatDate, inputStyle, isSelfReported, stripSelfReported } from './UI'
 
@@ -19,6 +22,7 @@ export default function Approvals({ employee, onToast, onPendingChange }) {
   const [timesheets, setTimesheets] = useState([])
   const [regs, setRegs]           = useState([])
   const [permissions, setPermissions] = useState([])
+  const [carry, setCarry]         = useState([])
   const [loading, setLoading]     = useState(true)
   const [deciding, setDeciding]   = useState(null)
   const [expandedTs, setExpandedTs] = useState(null)
@@ -32,7 +36,7 @@ export default function Approvals({ employee, onToast, onPendingChange }) {
   const [bulkRejectItems, setBulkRejectItems] = useState({})
 
   const TAB_LABEL = { comp: 'comp off request', leaves: 'leave request', timesheets: 'timesheet', regs: 'regularization', permissions: 'permission request' }
-  const currentList = tab === 'comp' ? comps : tab === 'leaves' ? leaves : tab === 'timesheets' ? timesheets : tab === 'permissions' ? permissions : regs
+  const currentList = tab === 'comp' ? comps : tab === 'leaves' ? leaves : tab === 'timesheets' ? timesheets : tab === 'permissions' ? permissions : tab === 'regs' ? regs : []
   const needsReason = tab === 'timesheets' || tab === 'regs' || tab === 'leaves' || tab === 'permissions'
 
   const switchTab = (id) => {
@@ -86,13 +90,22 @@ export default function Approvals({ employee, onToast, onPendingChange }) {
       fetchPendingForApprover(employee.id), fetchPendingCompForApprover(employee.id),
       fetchPendingTimesheets(employee.id), fetchPendingRegularizations(employee.id),
       fetchPendingPermissionsForApprover(employee.id),
-    ]).then(([l, c, ts, r, p]) => {
+      fetchCarryForwardCandidates(),
+    ]).then(([l, c, ts, r, p, cf]) => {
       const err = l.error || c.error || ts.error || r.error || p.error
       if (err) onToast(err.message || 'Failed to load some approvals', 'error')
+      // Carry forward is optional: until migration-leave-carry-forward.sql has
+      // run, the RPC doesn't exist; just leave the tab empty.
+      if (cf.error) console.error('Carry forward candidates failed:', cf.error)
       setLeaves(l.data || []); setComps(c.data || []); setTimesheets(ts.data || []); setRegs(r.data || []); setPermissions(p.data || [])
+      setCarry(cf.data || [])
     }).finally(() => setLoading(false))
   }
   useEffect(load, [employee.id])
+
+  const reloadCarry = () => fetchCarryForwardCandidates().then(({ data, error }) => {
+    if (error) onToast(error.message, 'error'); else setCarry(data || [])
+  })
 
   // Keep the sidebar badge in sync as requests get approved/rejected here.
   useEffect(() => {
@@ -163,6 +176,7 @@ export default function Approvals({ employee, onToast, onPendingChange }) {
     { id: 'comp', label: 'Comp off', count: comps.length },
     { id: 'timesheets', label: 'Timesheets', count: timesheets.length },
     { id: 'regs', label: 'Regularizations', count: regs.length },
+    { id: 'carry', label: 'Carry forward', count: carry.filter(needsCarryDecision).length },
   ]
 
   const rejectInput = () => (
@@ -243,6 +257,8 @@ export default function Approvals({ employee, onToast, onPendingChange }) {
           )}
         </div>
       )}
+
+      {tab === 'carry' && <CarryForward rows={carry} onReload={reloadCarry} onToast={onToast} />}
 
       {tab === 'leaves' && (leaves.length === 0 ? <Empty text="All leave approvals done" /> : listCard(leaves.map(l => row({
         id: l.id, initials: l.employee?.avatar_initials, avBg: C.blueBg, avFg: C.blue,
