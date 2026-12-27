@@ -176,7 +176,7 @@ export default function Approvals({ employee, onToast, onPendingChange }) {
     { id: 'comp', label: 'Comp off', count: comps.length },
     { id: 'timesheets', label: 'Timesheets', count: timesheets.length },
     { id: 'regs', label: 'Regularizations', count: regs.length },
-    { id: 'carry', label: 'Carry forward', count: carry.filter(needsCarryDecision).length },
+    { id: 'carry', label: 'Carry forward', count: new Set(carry.filter(needsCarryDecision).map(r => r.employee_id)).size },
   ]
 
   const rejectInput = () => (
